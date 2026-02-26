@@ -1,0 +1,1180 @@
+/* eslint-disable react-hooks/exhaustive-deps */
+import React, { useEffect, useState, ReactNode, useCallback } from 'react';
+import { useSelector } from 'react-redux';
+import axios from 'axios';
+import { Save, X, Plus, Trash, Eye, Pencil } from 'lucide-react';
+import Select from 'react-select';
+
+interface Order {
+  truck_id: number | undefined;
+  order_status: ReactNode;
+  truck_plate: string;
+  order_id: number;
+  batch_number: string;
+  customer_name: string;
+  product_name: string;
+  truck_platno?: string;
+  truck_volume: number;
+  status: string;
+  order_date: string;
+  rejection_reason?: string;
+  product_id?: number;
+}
+
+interface Product {
+  product_id: number;
+  product_name: string;
+  price: number;
+}
+
+interface Truck {
+  truck_id?: number;
+  platno: string;
+  status: string;
+  volume?: string;
+}
+
+interface RootState {
+  auth: {
+    token: string;
+    role: string;
+    data: any;
+  };
+}
+
+interface SelectOption {
+  value: string;
+  label: string;
+  count?: number;
+}
+
+// Add this interface for the receipt data
+interface ReceiptData {
+  PumpID: number;
+  CustomerName: string;
+  TIN: number;
+  PlateNo: string;
+  BatchNo: string;
+  DiscountRate: number;
+  DiscountTotal: number;
+  Volume: number;
+  Amount: number;
+  Price: number;
+  ReceptDateTime: string;
+  Receiptcode: string;
+}
+
+const TransactionList = () => {
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [showModal, setShowModal] = useState(false);
+  
+  // Add state for batch number filter
+  const [batchOptions, setBatchOptions] = useState<SelectOption[]>([]);
+  const [selectedBatch, setSelectedBatch] = useState<SelectOption | null>(null);
+  
+  // Add pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage] = useState(10);
+  
+  // New order form state
+  const [products, setProducts] = useState<Product[]>([]);
+  const [formData, setFormData] = useState({
+    productId: '',
+    batchNumber: ''
+  });
+  const [trucks, setTrucks] = useState<{ truck_id?: number; platno: string; volume: string }[]>([
+    { platno: '', volume: '' }
+  ]);
+  const [allTrucks, setAllTrucks] = useState<Truck[]>([]);
+  const [newOrderError, setNewOrderError] = useState('');
+
+  // Add new state for edit modal
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+
+  // Add state for view modal
+  const [showViewModal, setShowViewModal] = useState(false);
+  const [viewingOrder, setViewingOrder] = useState<Order | null>(null);
+
+  // Add state for receipt data
+  const [receiptData, setReceiptData] = useState<ReceiptData | null>(null);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptError, setReceiptError] = useState('');
+  
+  // Add state for showing receipt modal
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
+
+  const [selectedTransaction, setSelectedTransaction] = useState(null); // State to hold selected transaction data
+
+  const { role, data, token } = useSelector((state: RootState) => state.auth);
+  // const navigate = useNavigate();
+console.log('the all order displayed are',orders);
+  // Fetch orders
+  const fetchOrders = useCallback(async () => {
+    try {
+      const endpoint =
+        role === 'customer'
+          ? `/orders/customer/${data?.data?.customer_id}`
+          : '/orders';
+      const response = await axios.get(`${import.meta.env.VITE_ROUTE_API_URL}${endpoint}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setOrders(response.data);
+      
+      // Count orders per batch number
+      const batchCounts: Record<string, number> = {};
+      response.data.forEach((order: Order) => {
+        if (order.batch_number) {
+          batchCounts[order.batch_number] = (batchCounts[order.batch_number] || 0) + 1;
+        }
+      });
+      
+      // Extract unique batch numbers for the filter with counts
+      const uniqueBatches = Array.from(new Set(response.data.map((order: Order) => order.batch_number)))
+        .map(batch => ({
+          value: batch as string,
+          label: `${batch} (${batchCounts[batch as string]} orders)`,
+          count: batchCounts[batch as string]
+        }));
+      setBatchOptions(uniqueBatches);
+      
+      setLoading(false);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    } catch (err) {
+      setError('Failed to fetch orders');
+      setLoading(false);
+    }
+  }, []);
+
+  
+  // Fetch products for new order form
+  const fetchProducts = async () => {
+    try {
+      const productsRes = await axios.get(`${import.meta.env.VITE_ROUTE_API_URL}/products`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setProducts(productsRes.data);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    } catch (err) {
+      setNewOrderError('Failed to fetch products');
+    }
+  };
+  // Fetch all trucks for selection/search
+  const fetchTrucks = async () => {
+    try {
+      const trucksRes = await axios.get(`${import.meta.env.VITE_ROUTE_API_URL}/trucks`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setAllTrucks(trucksRes.data);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    } catch (err) {
+      console.error('Failed to fetch trucks');
+    }
+  };
+  useEffect(() => {
+    fetchOrders();
+  }, []);
+
+  useEffect(() => {
+    if (showModal) {
+      fetchProducts();
+      fetchTrucks();
+    }
+  }, [showModal]);
+
+  // Handle order form input changes
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    setFormData({
+      ...formData,
+      [e.target.name]: e.target.value
+    });
+  };
+
+  // Handle truck input changes
+  const handleTruckChange = (index: number, e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    const newTrucks = [...trucks];
+    newTrucks[index] = {
+      ...newTrucks[index],
+      [e.target.name]: e.target.value
+    };
+    setTrucks(newTrucks);
+  };
+
+  // Allow selecting an existing truck from a dropdown (searchable by plate number)
+  const handleSelectTruck = (index: number, truckId: string) => {
+    const selectedTruck = allTrucks.find(truck => truck.truck_id.toString() === truckId);
+    if (selectedTruck) {
+      const newTrucks = [...trucks];
+      newTrucks[index] = {
+        truck_id: selectedTruck.truck_id,
+        platno: selectedTruck.platno,
+        volume: selectedTruck.volume || ''
+      };
+      setTrucks(newTrucks);
+    }
+  };
+
+  // Add new truck entry
+  const addTruck = () => {
+    setTrucks([...trucks, { platno: '', volume: '' }]);
+  };
+
+  // Remove a truck entry
+  const removeTruck = (index: number) => {
+    const newTrucks = trucks.filter((_, idx) => idx !== index);
+    setTrucks(newTrucks);
+  };
+
+  // Add function to handle edit button click
+  const handleEditClick = async (order: Order) => {
+    try {
+      // Fetch products and trucks
+      const [productsRes, trucksRes] = await Promise.all([
+        axios.get(`${import.meta.env.VITE_ROUTE_API_URL}/products`, {
+          headers: { Authorization: `Bearer ${token}` }
+        }),
+        axios.get(`${import.meta.env.VITE_ROUTE_API_URL}/trucks`, {
+          headers: { Authorization: `Bearer ${token}` }
+        })
+      ]);
+
+      setProducts(productsRes.data);
+      setAllTrucks(trucksRes.data);
+
+      // Set editing order data
+      setEditingOrder(order);
+      setFormData({
+        productId: String(order.product_id || ''),
+        batchNumber: order.batch_number
+      });
+      
+      // Set trucks data
+      setTrucks([{
+        truck_id: order.truck_id,
+        platno: order.truck_plate || '',
+        volume: order.truck_volume?.toString() || ''
+      }]);
+      
+      setShowEditModal(true);
+    } catch (err) {
+      setNewOrderError('Failed to fetch data for editing');
+      console.error('Error fetching edit data:', err);
+    }
+  };
+
+  // Separate view order function
+  const handleViewOrder = (order: Order) => {
+    setViewingOrder(order);
+    setShowViewModal(true);
+  };
+
+  // Modify handleSubmit to handle both new and edit cases
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      if (editingOrder) {
+        await axios.put(`${import.meta.env.VITE_ROUTE_API_URL}/orders/${editingOrder.order_id}`, {
+          product_id: parseInt(formData.productId),
+          batch_number: formData.batchNumber,
+          truck_id: trucks[0].truck_id,
+          volume: parseFloat(trucks[0].volume)
+        }, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        
+        setShowEditModal(false);
+        setEditingOrder(null);
+        fetchOrders(); // Refresh the orders list
+      } else {
+        const trucksData = trucks.map(truck => ({
+          platno: truck.platno,
+          volume: parseFloat(truck.volume)
+        }));
+
+        await axios.post(`${import.meta.env.VITE_ROUTE_API_URL}/orders`, {
+          product_id: parseInt(formData.productId),
+          batch_number: formData.batchNumber,
+          trucks: trucksData,
+          customer_id: data?.data?.id
+        }, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+      }
+
+      fetchOrders();
+      setFormData({ productId: '', batchNumber: '' });
+      setTrucks([{ platno: '', volume: '' }]);
+      setNewOrderError('');
+      setShowModal(false);
+    } catch (err: unknown) {
+      setNewOrderError(
+        (err.response?.data?.message || 'Failed to process order') +
+        (err.response?.data?.reason ? `, ${err.response.data.reason}` : '')
+      );
+    }
+  };
+
+  // // Submit new order with truck data
+  // const viewOrder = async () => {
+  //   try {
+  //     const response = await axios.get(`${import.meta.env.VITE_ROUTE_API_URL}/orders`, {
+  //       headers: { Authorization: `Bearer ${token}` }
+  //     });
+  //     setOrders(response.data);
+  //   } catch (err: any) {
+  //     setError('Failed to fetch orders');
+  //   }
+  // };
+
+  // Add this function to convert trucks to select options
+  const getTruckOptions = (): SelectOption[] => {
+    return allTrucks.map(truck => ({
+      value: truck.truck_id.toString(),
+      label: truck.platno
+    }));
+  };
+
+  // Add a function to handle batch filter changes
+  const handleBatchFilterChange = (selected: SelectOption | null) => {
+    setSelectedBatch(selected);
+  };
+
+  // Custom format for the Select component
+  const formatOptionLabel = ({ value, count }: SelectOption) => (
+    <div className="flex justify-between items-center">
+      <span>{value}</span>
+      <span className="bg-gray-200 text-gray-700 text-xs px-2 py-1 rounded-full ml-2">
+        {count} {count === 1 ? 'order' : 'orders'}
+      </span>
+    </div>
+  );
+
+  // Calculate total pages based on orders length
+  const totalPages = Math.ceil(orders.length / itemsPerPage);
+
+  // Calculate the range of pages to display
+  const getPaginationRange = () => {
+    const range = [];
+    const startPage = Math.max(1, currentPage - 1);
+    const endPage = Math.min(totalPages, currentPage + 1);
+
+    for (let i = startPage; i <= endPage; i++) {
+      range.push(i);
+    }
+
+    return range;
+  };
+
+  const handlePageChange = (pageNumber) => {
+    setCurrentPage(pageNumber);
+  };
+
+  // Calculate the current items to display
+  const indexOfLastItem = currentPage * itemsPerPage;
+  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
+  const currentItems = orders.slice(indexOfFirstItem, indexOfLastItem);
+
+  // Modify the showReceipt function to fetch receipt data
+  const showReceipt = async (orderId?: number) => {
+    try {
+      setReceiptLoading(true);
+      setReceiptError('');
+      
+      // If orderId is provided, fetch that specific receipt, otherwise fetch the latest
+      const endpoint = orderId 
+        ? `/receipts/order/${orderId}` 
+        : '/receipts/latest';
+      
+      const response = await axios.get(`${import.meta.env.VITE_ROUTE_API_URL}/${endpoint}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      
+      setReceiptData(response.data);
+      setShowReceiptModal(true);
+      setReceiptLoading(false);
+    } catch (err: any) {
+      setReceiptError(err.response?.data?.message || 'Failed to fetch receipt');
+      setReceiptLoading(false);
+      console.error('Error fetching receipt:', err);
+    }
+  };
+
+  const fetchTransaction = async (orderId) => {
+    try {
+      const response = await axios.get(`${import.meta.env.VITE_ROUTE_API_URL}/transactions/${orderId}`); // Adjust the endpoint as necessary
+      setSelectedTransaction(response.data); // Store the fetched transaction data
+    } catch (err) {
+      console.error('Error fetching transaction:', err);
+      setError('Failed to fetch transaction');
+    }
+  };
+
+  const handleViewTransaction = (orderId) => {
+    fetchTransaction(orderId); // Fetch transaction data when an order is selected
+  };
+
+  if (loading) return <div className="flex justify-center items-center h-64">Loading...</div>;
+  if (error) return <div className="text-red-500 text-center">{error}</div>;
+
+  return (
+    <div className="p-4 space-y-6">
+      {/* Header and search input */}
+      <div className="flex flex-col md:flex-row md:justify-between md:items-center">
+        <h1 className="text-2xl font-bold text-gray-800">
+          {role === 'customer' ? 'My Orders' : 'Transactions'}
+        </h1>
+        <div className="flex flex-col md:flex-row items-center space-y-2 md:space-y-0 md:space-x-4">
+          <div className="w-full md:w-64">
+            {/* <label className="block text-sm font-medium text-gray-700 mb-1">
+              Filter by Batch Number
+            </label> */}
+            <Select
+              options={batchOptions}
+              value={selectedBatch}
+              onChange={handleBatchFilterChange}
+              formatOptionLabel={formatOptionLabel}
+              className="basic-select"
+              classNamePrefix="select"
+              isClearable={true}
+              isSearchable={true}
+              placeholder="Search batch numbers..."
+              styles={{
+                control: (base) => ({
+                  ...base,
+                  borderColor: '#D1D5DB',
+                  '&:hover': {
+                    borderColor: '#9CA3AF',
+                  },
+                }),
+                menu: (base) => ({
+                  ...base,
+                  zIndex: 9999,
+                }),
+              }}
+            />
+          </div>
+          <input
+            type="text"
+            placeholder="Search orders..."
+            className="px-4 py-2 border rounded-md focus:outline-none focus:ring focus:border-blue-300 w-full md:w-auto"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+          {role === 'customer' && (
+            <button
+              onClick={() => setShowModal(true)}
+              className="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 transition-colors duration-200 w-full md:w-auto"
+            >
+              Place New Order
+            </button>
+          )}
+          {/* Add button to show receipt */}
+          {/* <button
+            onClick={() => showReceipt()}
+            className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors duration-200 w-full md:w-auto"
+          >
+            View Receipt
+          </button> */}
+        </div>
+      </div>
+
+      {/* Modal for New Order Form */}
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 overflow-y-auto">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl m-4 p-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-6 sticky top-0 bg-white pt-2 pb-4 z-10">
+              <h2 className="text-2xl font-bold text-gray-800">Place New Order</h2>
+              <button
+                onClick={() => setShowModal(false)}
+                className="text-gray-500 hover:text-gray-700"
+              >
+                <X className="h-6 w-6" />
+              </button>
+            </div>
+
+            {newOrderError && (
+              <div className="mb-4 p-4 bg-red-100 text-red-700 rounded-lg">
+                {newOrderError}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-6">
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Batch Number
+                  </label>
+                  <input
+                    type="text"
+                    name="batchNumber"
+                    value={formData.batchNumber}
+                    onChange={handleChange}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Product
+                  </label>
+                  <select
+                    name="productId"
+                    value={formData.productId}
+                    onChange={handleChange}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    required
+                  >
+                    <option value="">Select a product</option>
+                    {products.map((product) => (
+                      <option key={product.product_id} value={product.product_id}>
+                        {product.product_name} - {product.price}/L
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Truck volume
+                  </label>
+                  {trucks.map((truck, index) => (
+                    <div key={index} className="bg-gray-50 p-4 rounded-lg space-y-4 mb-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Select Truck
+                        </label>
+                        <Select
+                          options={getTruckOptions()}
+                          value={getTruckOptions().find(option => option.value === truck.truck_id?.toString())}
+                          onChange={(selected) => {
+                            if (selected) {
+                              handleSelectTruck(index, selected.value);
+                            }
+                          }}
+                          className="basic-select"
+                          classNamePrefix="select"
+                          isSearchable={true}
+                          placeholder="Search for a truck..."
+                          styles={{
+                            control: (base) => ({
+                              ...base,
+                              borderColor: '#D1D5DB',
+                              '&:hover': {
+                                borderColor: '#9CA3AF',
+                              },
+                            }),
+                            menu: (base) => ({
+                              ...base,
+                              zIndex: 9999,
+                            }),
+                          }}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Plate Number
+                          </label>
+                          <input
+                            type="text"
+                            name="platno"
+                            value={truck.platno}
+                            onChange={(e) => handleTruckChange(index, e)}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Volume (L)
+                          </label>
+                          <input
+                            type="number"
+                            name="volume"
+                            value={truck.volume}
+                            onChange={(e) => handleTruckChange(index, e)}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            min="1"
+                            step="0.01"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      {trucks.length > 1 && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => removeTruck(index)}
+                            className="text-red-600 hover:text-red-700"
+                          >
+                            <Trash className="h-5 w-5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={addTruck}
+                    className="flex items-center text-blue-600 hover:text-blue-700 mt-2"
+                  >
+                    <Plus className="h-4 w-4 mr-1" /> Add Another Truck
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex justify-end space-x-3 mt-6">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700"
+                >
+                  Place Order
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Modal */}
+      {showEditModal && editingOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 overflow-y-auto">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl m-4 p-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-6 sticky top-0 bg-white pt-2 pb-4 z-10">
+              <h2 className="text-2xl font-bold text-gray-800">Edit Order</h2>
+              <button
+                onClick={() => {
+                  setShowEditModal(false);
+                  setEditingOrder(null);
+                }}
+                className="text-gray-500 hover:text-gray-700"
+              >
+                <X className="h-6 w-6" />
+              </button>
+            </div>
+
+            {newOrderError && (
+              <div className="mb-4 p-4 bg-red-100 text-red-700 rounded-lg">
+                {newOrderError}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-6">
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Batch Number
+                  </label>
+                  <input
+                    type="text"
+                    name="batchNumber"
+                    value={formData.batchNumber}
+                    onChange={handleChange}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Product
+                  </label>
+                  <input
+                    type="text"
+                    value={editingOrder.product_name}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50"
+                    disabled
+                  />
+                  <input
+                    type="hidden"
+                    name="productId"
+                    value={formData.productId}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Truck volume
+                  </label>
+                  {trucks.map((truck, index) => (
+                    <div key={index} className="bg-gray-50 p-4 rounded-lg space-y-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Current Truck
+                        </label>
+                        <input
+                          type="text"
+                          value={editingOrder.truck_plate}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50 mb-2"
+                          disabled
+                        />
+                        
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Change Truck (Optional)
+                        </label>
+                        <Select
+                          options={getTruckOptions()}
+                          value={getTruckOptions().find(option => option.value === truck.truck_id?.toString())}
+                          onChange={(selected) => {
+                            if (selected) {
+                              handleSelectTruck(index, selected.value);
+                            }
+                          }}
+                          className="basic-select"
+                          classNamePrefix="select"
+                          isSearchable={true}
+                          isClearable={true}
+                          placeholder="Search to change truck..."
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Plate Number
+                          </label>
+                          <input
+                            type="text"
+                            name="platno"
+                            value={truck.platno || editingOrder.truck_plate}
+                            onChange={(e) => handleTruckChange(index, e)}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Volume (L)
+                          </label>
+                          <input
+                            type="number"
+                            name="volume"
+                            value={truck.volume || editingOrder.truck_volume}
+                            onChange={(e) => handleTruckChange(index, e)}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            min="1"
+                            step="0.01"
+                            required
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end space-x-3 mt-6">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEditModal(false);
+                    setEditingOrder(null);
+                  }}
+                  className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-red-500 text-white rounded-md hover:bg-red-600"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* View Order Modal */}
+      {showViewModal && viewingOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
+          <div className="bg-white rounded-lg shadow-lg w-full max-w-2xl relative">
+            <button
+              onClick={() => setShowViewModal(false)}
+              className="absolute top-4 right-4 text-gray-600 hover:text-gray-800"
+            >
+              <X className="h-5 w-5" /> 
+            </button>
+            <div className="p-6">
+              <h2 className="text-xl font-bold text-gray-800 mb-6 border-b pb-3">Order Details</h2>
+              
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-4">
+                  <div className="bg-gray-50 p-4 rounded-lg">
+                    <h3 className="text-sm font-semibold text-gray-500 uppercase mb-3">Order Information</h3>
+                    <div className="space-y-3">
+                      <div>
+                        <p className="text-xs font-medium text-gray-500">Order ID</p>
+                        <p className="text-sm font-medium">{viewingOrder.order_id}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-gray-500">Batch Number</p>
+                        <p className="text-sm font-medium">{viewingOrder.batch_number}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-gray-500">Order Date</p>
+                        <p className="text-sm font-medium">{viewingOrder.order_date}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-gray-500">Status</p>
+                        <p className="text-sm font-medium">{viewingOrder.status}</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                
+                <div className="space-y-4">
+                  <div className="bg-gray-50 p-4 rounded-lg">
+                    <h3 className="text-sm font-semibold text-gray-500 uppercase mb-3">Customer & Product</h3>
+                    <div className="space-y-3">
+                      <div>
+                        <p className="text-xs font-medium text-gray-500">Customer Name</p>
+                        <p className="text-sm font-medium">{viewingOrder.customer_name}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-gray-500">Product</p>
+                        <p className="text-sm font-medium">{viewingOrder.product_name}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-gray-500">Truck Plate</p>
+                        <p className="text-sm font-medium">{viewingOrder.truck_plate}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-gray-500">Volume</p>
+                        <p className="text-sm font-medium">{viewingOrder.truck_volume} L</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              
+              <div className="mt-6 bg-gray-50 p-4 rounded-lg">
+                <h3 className="text-sm font-semibold text-gray-500 uppercase mb-3">Receipt Information</h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <p className="text-xs font-medium text-gray-500">Pump ID</p>
+                    <p className="text-sm font-medium">1</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-gray-500">Receipt Code</p>
+                    <p className="text-sm font-medium">122710T12:34</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-gray-500">Price</p>
+                    <p className="text-sm font-medium">TZS 5,000</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-gray-500">Discount Rate</p>
+                    <p className="text-sm font-medium">0%</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-gray-500">Discount Total</p>
+                    <p className="text-sm font-medium">TZS 0</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-gray-500">Total Amount</p>
+                    <p className="text-sm font-medium text-red-600 font-bold">TZS {(viewingOrder.truck_volume * 5000).toLocaleString()}</p>
+                  </div>
+                </div>
+              </div>
+              
+              {viewingOrder.rejection_reason && (
+                <div className="mt-6 bg-red-50 p-4 rounded-lg border border-red-200">
+                  <h3 className="text-sm font-semibold text-red-500 uppercase mb-2">Rejection Information</h3>
+                  <p className="text-sm text-red-600">{viewingOrder.rejection_reason}</p>
+                </div>
+              )}
+              
+              <div className="mt-6 flex justify-end space-x-3">
+                <button
+                  onClick={() => setShowViewModal(false)}
+                  className="px-4 py-2 bg-gray-200 text-gray-800 rounded-md hover:bg-gray-300 transition-colors"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Receipt Modal */}
+      {showReceiptModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
+          <div className="bg-white rounded-lg shadow-lg w-3/4 max-w-2xl relative">
+            <button
+              onClick={() => setShowReceiptModal(false)}
+              className="absolute top-3 right-3 text-gray-600 hover:text-gray-800"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <div className="p-6">
+              <h2 className="text-xl font-bold text-gray-800 mb-4">Receipt Details</h2>
+              
+              {receiptLoading && (
+                <div className="flex justify-center items-center h-40">
+                  <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-red-600"></div>
+                </div>
+              )}
+              
+              {receiptError && (
+                <div className="bg-red-100 text-red-700 p-4 rounded-md mb-4">
+                  {receiptError}
+                </div>
+              )}
+              
+              {!receiptLoading && !receiptError && receiptData && (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-gray-200">
+                      <tbody className="bg-white divide-y divide-gray-200">
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">Pump ID</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">{receiptData.PumpID}</td>
+                        </tr>
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">Customer Name</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">{receiptData.CustomerName}</td>
+                        </tr>
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">TIN</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">{receiptData.TIN}</td>
+                        </tr>
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">Plate Number</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">{receiptData.PlateNo}</td>
+                        </tr>
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">Batch Number</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">{receiptData.BatchNo}</td>
+                        </tr>
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">Discount Rate</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">{receiptData.DiscountRate}%</td>
+                        </tr>
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">Discount Total</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">TZS {receiptData.DiscountTotal.toLocaleString()}</td>
+                        </tr>
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">Volume</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">{receiptData.Volume} L</td>
+                        </tr>
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">Amount</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">TZS {receiptData.Amount.toLocaleString()}</td>
+                        </tr>
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">Price</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">TZS {receiptData.Price.toLocaleString()}/L</td>
+                        </tr>
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">Receipt Date/Time</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">{receiptData.ReceptDateTime}</td>
+                        </tr>
+                        <tr>
+                          <td className="px-6 py-3 text-sm font-medium text-gray-500">Receipt Code</td>
+                          <td className="px-6 py-3 text-sm text-gray-900">{receiptData.Receiptcode}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  
+                  <div className="mt-6 flex justify-end">
+                    <button
+                      onClick={() => setShowReceiptModal(false)}
+                      className="px-4 py-2 bg-gray-200 text-gray-800 rounded-md hover:bg-gray-300 mr-2"
+                    >
+                      Close
+                    </button>
+                    <button
+                      onClick={() => window.print()}
+                      className="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 flex items-center"
+                    >
+                      <Save className="h-4 w-4 mr-1" /> Print Receipt
+                    </button>
+                  </div>
+                </>
+              )}
+              
+              {!receiptLoading && !receiptError && !receiptData && (
+                <div className="text-center py-8 text-gray-500">
+                  No receipt data available.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Order List */}
+      <div className="bg-white shadow-md rounded-lg overflow-x-auto">
+        <table className="min-w-full divide-y divide-gray-200">
+          <thead className="bg-gray-50">
+            <tr>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Receipt Date</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Batch</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Customer</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Plate #</th>
+              {/* <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Product</th> */}
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Amount</th>
+
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Volume</th>
+              {/* <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Discount Rate</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Discount Total</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Receipt Date</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Receipt Code</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th> */}
+                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">verify</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">View</th>
+                 {(role === 'attendance') && (
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Edit</th>
+              )}
+
+              {/* {(role === 'admin' || role === 'attendance') && (
+                // <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+              )} */}
+            </tr>
+          </thead>
+          <tbody className="bg-white divide-y divide-gray-200">
+            {currentItems.map((order, index) => (
+              <tr key={order.order_id}>
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{order.order_id}</td>
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">122710T12:34</td>
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{order.batch_number}</td>
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{order.customer_name}</td>
+                {/* <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                  {new Date(order.order_date).toLocaleDateString('en-GB', {
+                    day: '2-digit',
+                    month: 'long',
+                    year: 'numeric'
+                  }).replace(/\//g, '-')}
+                </td> */}
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{order.truck_plate}</td>
+                {/* <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{order.product_name}</td> */}
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">5000</td>
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                  {Math.floor(order.truck_volume)}L
+                </td>
+
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                  <a 
+                    href="https://verify.tra.go.tz/A5B1E680_144530" 
+                    target="_blank" 
+                    rel="noopener noreferrer" 
+                    className="text-xs text-green-700 bg-green-50 px-1.5 py-0.5 rounded-full inline-block hover:bg-green-100 transition-colors"
+                  >
+                    TRA
+                  </a>
+                </td>
+                {/* <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">60000</td>
+
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">20000</td>
+
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">367EFH1222</td>
+                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{order.order_status}</td> */}
+                <td className="px-6 py-4 whitespace-nowrap">
+                  <button 
+                    onClick={() => handleViewTransaction(order.order_id)} 
+                    className="text-blue-600 hover:text-blue-800"
+                  >
+                    View Transaction
+                  </button>
+                </td>
+                {/* Only show edit button for customer role (not for admin or attendance) */}
+                {role === 'customer' && (
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <button 
+                      onClick={() => handleEditClick(order)} 
+                      className="text-yellow-600 hover:text-yellow-700 bg-yellow-100 hover:bg-yellow-200 p-2 rounded-md"
+                      disabled={order.order_status === 'completed'}
+                    >
+                      <Pencil className="h-5 w-5" />
+                    </button>
+                  </td>
+                )}
+                {(role === 'admin' || role === 'attendance') && (
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    {/* Action buttons as before */}
+                  </td>
+                )}
+              </tr>
+            ))}
+            {orders.length === 0 && (
+              <tr>
+                <td colSpan={(role === 'admin' || role === 'attendance') ? 10 : 9} className="px-6 py-4 text-center text-gray-500">
+                  No orders match the search criteria.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Pagination */}
+      {orders.length > 0 && (
+        <div className="flex justify-between items-center mt-4">
+          <span>
+            Showing {indexOfFirstItem + 1} to {Math.min(indexOfLastItem, orders.length)} of {orders.length}
+          </span>
+          <div className="flex space-x-2">
+            {currentPage > 1 && (
+              <button onClick={() => handlePageChange(currentPage - 1)} className="px-4 py-2 bg-gray-200 rounded">
+                Previous
+              </button>
+            )}
+            {getPaginationRange().map((page) => (
+              <button
+                key={page}
+                onClick={() => handlePageChange(page)}
+                className={`px-4 py-2 rounded ${currentPage === page ? 'bg-red-600 text-white' : 'bg-gray-200'}`}
+              >
+                {page}
+              </button>
+            ))}
+            {currentPage < totalPages && (
+              <button onClick={() => handlePageChange(currentPage + 1)} className="px-4 py-2 bg-gray-200 rounded">
+                Next
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Display selected transaction details if available */}
+      {selectedTransaction && (
+        <div className="mt-6 bg-white p-4 rounded-lg shadow-md">
+          <h2 className="text-xl font-bold">Transaction Details</h2>
+          <p><strong>Transaction ID:</strong> {selectedTransaction.transaction_id}</p>
+          <p><strong>Amount:</strong> {selectedTransaction.amount}</p>
+          <p><strong>Volume:</strong> {selectedTransaction.volume}</p>
+          <p><strong>Price:</strong> {selectedTransaction.price}</p>
+          <p><strong>Batch Number:</strong> {selectedTransaction.batch_number}</p>
+          <p><strong>Discount Rate:</strong> {selectedTransaction.discount_rate}</p>
+          <p><strong>Discount Total:</strong> {selectedTransaction.discount_total}</p>
+          <p><strong>Pump ID:</strong> {selectedTransaction.pump_id}</p>
+          <p><strong>Customer Name:</strong> {selectedTransaction.customer_name}</p>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default TransactionList;
+
